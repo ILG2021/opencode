@@ -10,7 +10,10 @@ export class NetworkBlockedError extends Error {
   }
 }
 
-/** Only this machine. No setting or environment variable adds a host. */
+/**
+ * Only this machine. No setting or environment variable adds a host: this decides where the server listens, which
+ * npm registries and Git remotes are used, and where windows may navigate. Outbound requests use `isPermittedURL`.
+ */
 export function isAllowedURL(input: string | URL) {
   const url = URL.parse(String(input))
   if (!url) return false
@@ -29,6 +32,68 @@ export function assertAllowed(input: string | URL) {
 export function isAllowedHost(host: string) {
   const name = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
   return isAllowedURL(`https://${name}/`)
+}
+
+// Hosts the user listed in `allowed-hosts.txt`, which `network-policy-node` reads once at startup. `secure` hosts take
+// HTTPS and WSS; `plain` hosts, listed as `http://host`, also take HTTP and WS.
+const listed = { secure: new Set<string>(), plain: new Set<string>() }
+
+const hostLine = /^(?:(https?):\/\/)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.?\/?$/i
+
+/**
+ * Adds the hosts of an allowlist: one exact host name per line, `#` starts a comment, and `http://host` also allows
+ * plain HTTP. Returns the lines it could not read. Subdomains are not included.
+ */
+export function allowHosts(text: string) {
+  const invalid: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, "").trim()
+    if (!line) continue
+    const match = line.match(hostLine)
+    if (!match) {
+      invalid.push(line)
+      continue
+    }
+    const host = match[2].toLowerCase()
+    if (match[1]?.toLowerCase() === "http") listed.plain.add(host)
+    else listed.secure.add(host)
+  }
+  return invalid
+}
+
+/** The hosts `allowHosts` added. */
+export function allowedHosts() {
+  return [...new Set([...listed.secure, ...listed.plain])].toSorted()
+}
+
+/** Clears the allowlist. For tests. */
+export function clearAllowedHosts() {
+  listed.secure.clear()
+  listed.plain.clear()
+}
+
+const listedHost = (host: string) => host.toLowerCase().replace(/\.$/, "")
+
+/** Where an outbound request may go: this machine, or a host the user listed in `allowed-hosts.txt`. */
+export function isPermittedURL(input: string | URL) {
+  if (isAllowedURL(input)) return true
+  const url = URL.parse(String(input))
+  if (!url || url.username || url.password) return false
+  const host = listedHost(url.hostname)
+  if (url.protocol === "https:" || url.protocol === "wss:") return listed.secure.has(host) || listed.plain.has(host)
+  if (url.protocol === "http:" || url.protocol === "ws:") return listed.plain.has(host)
+  return false
+}
+
+export function assertPermitted(input: string | URL) {
+  if (isPermittedURL(input)) return
+  throw new NetworkBlockedError(URL.parse(String(input))?.hostname ?? String(input))
+}
+
+/** A raw socket target: this machine, or a host the user listed. */
+export function isPermittedHost(host: string) {
+  const name = listedHost(host)
+  return isAllowedHost(host) || listed.secure.has(name) || listed.plain.has(name)
 }
 
 /**
@@ -71,7 +136,7 @@ export function guardFetch(fetch: Fetch): Fetch {
     const first = input instanceof Request ? input.url : String(input)
     const request = input instanceof Request ? input : undefined
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase()
-    assertAllowed(first)
+    assertPermitted(first)
     const bodyless = method === "GET" || method === "HEAD"
     // A request's body can be read once, so it is kept as bytes for a redirect that repeats it.
     const body = bodyless
@@ -98,7 +163,7 @@ export function guardFetch(fetch: Fetch): Fetch {
       const location = current.headers.get("location")
       if (!redirects.has(current.status) || location === null) return current
       const next = new URL(location, url)
-      assertAllowed(next)
+      assertPermitted(next)
       await current.body?.cancel()
       if (next.origin !== new URL(url).origin)
         ["authorization", "cookie", "proxy-authorization"].forEach((name) => headers.delete(name))
@@ -133,7 +198,7 @@ export function installNetworkPolicy() {
   }) as typeof globalThis.fetch
   const Guarded = class extends globalThis.WebSocket {
     constructor(url: string | URL, options?: string | string[]) {
-      assertAllowed(url)
+      assertPermitted(url)
       super(url, options)
     }
   }
