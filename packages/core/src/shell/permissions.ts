@@ -37,9 +37,16 @@ export const requests = Effect.fnUntraced(function* <E>(
       return yield* new UnverifiableError({ reason: scanned.failure.reason })
     // An unanalyzed command may reach any directory, so only rules allowing every directory settle it, and approval
     // is never saved as a pattern.
+    // Whether it may use the network is judged from its text.
+    const network = ShellNetwork.opaque(input.command) || (yield* ShellNetwork.networkPath(input.command))
     return [
       { action: "external_directory", resources: ["*"], save: undefined },
-      { action: "shell", resources: [input.command], save: undefined, metadata: { reason: scanned.failure.reason, network: true } },
+      {
+        action: "shell",
+        resources: [input.command],
+        save: undefined,
+        metadata: { reason: scanned.failure.reason, ...(network ? { network: true } : {}) },
+      },
     ]
   }
   const parsed = scanned.success
@@ -55,7 +62,6 @@ export const requests = Effect.fnUntraced(function* <E>(
     ) ||
     // A working directory outside the project, such as a share, already brings an external_directory request that
     // must reach the user. A project that itself sits on a share is one the user chose to open.
-    ShellNetwork.gitInternal(input.target.absolute) ||
     (yield* ShellNetwork.networkPath(input.command))
   const command =
     parsed.commands.length > 0 || input.once || network
