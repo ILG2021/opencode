@@ -38,7 +38,7 @@ export const requests = Effect.fnUntraced(function* <E>(
     // An unanalyzed command may reach any directory, so only rules allowing every directory settle it, and approval
     // is never saved as a pattern.
     // Whether it may use the network is judged from its text.
-    const network = ShellNetwork.opaque(input.command) || (yield* ShellNetwork.networkPath(input.command))
+    const network = ShellNetwork.opaque(input.command)
     return [
       { action: "external_directory", resources: ["*"], save: undefined },
       {
@@ -55,14 +55,11 @@ export const requests = Effect.fnUntraced(function* <E>(
     access.resolve({ path: directory, base: input.target, kind: "directory" }),
   )
   const external = FileAccess.externalDirectoryRequest([input.target, ...directories])
-  const network =
-    ShellNetwork.possible(
-      input.command,
-      parsed.commands.map((command) => command.resource),
-    ) ||
-    // A working directory outside the project, such as a share, already brings an external_directory request that
-    // must reach the user. A project that itself sits on a share is one the user chose to open.
-    (yield* ShellNetwork.networkPath(input.command))
+  // Network shares and network drives are not network requests.
+  const network = ShellNetwork.possible(
+    input.command,
+    parsed.commands.map((command) => command.resource),
+  )
   const command =
     parsed.commands.length > 0 || input.once || network
       ? {

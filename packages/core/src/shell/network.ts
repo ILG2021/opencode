@@ -1,6 +1,5 @@
 export * as ShellNetwork from "./network.js"
 
-import { realpath } from "node:fs/promises"
 import { Effect } from "effect"
 
 // Shell commands are asked about when they may make a network request; nothing else is this module's concern.
@@ -96,9 +95,6 @@ const remoteURL = (args: readonly string[]) =>
     return host !== undefined && host !== "" && !loopbackHost.test(host)
   })
 
-// `\\host\share`, `//host/share`, `\\?\UNC\host`, also behind a PowerShell provider prefix. `\\?\C:` and `\\.\pipe`
-// stay on this machine.
-const share = /(?:^|[\s"'=(,;|<>&]|::)(?:\\{2,}|\/{2,})(?:\?[\\/]+unc[\\/]+)?(?![?.][\\/])[\w$.-]+[\\/]/i
 // Bash and gawk sockets spelled as paths.
 const socketPath = /\/dev\/(?:tcp|udp)\/|\/inet[46]?\/(?:tcp|udp)\//i
 
@@ -125,7 +121,7 @@ const connects = set(`
 
 // Tools that always reach another machine: cloud and service CLIs, remoting, package galleries.
 const remote = set(`
-  speedtest bitsadmin mshta nltest mstsc npx pnpx bunx uvx pipx
+  speedtest bitsadmin mshta nltest mstsc uvx pipx
   gh hub glab aws az azd gcloud gsutil bq kubectl helm oc eksctl minikube pulumi heroku vercel netlify
   firebase fly flyctl ngrok cloudflared wrangler supabase doctl serverless sam cdk
   send-mailmessage new-pssession enter-pssession connect-pssession receive-pssession new-cimsession
@@ -170,7 +166,7 @@ const embeddedURL = (text: string) =>
   )
 
 /** Whether inline code, or a remote address in it, may connect. */
-const code = (text: string) => codeNetwork.test(text) || share.test(text) || socketPath.test(text) || embeddedURL(text)
+const code = (text: string) => codeNetwork.test(text) || socketPath.test(text) || embeddedURL(text)
 
 /** The arguments that are not options. */
 const operands = (args: readonly string[]) => args.filter((word) => !plain(word).startsWith("-"))
@@ -201,9 +197,10 @@ const bunNetwork = set("install i add a update upgrade x create c publish outdat
 const pipNetwork = set("install download wheel index search")
 const poetryNetwork = set("install add update lock search publish self")
 const cargoNetwork = set("install update fetch add search publish login owner yank vendor generate-lockfile info")
-const cargoBuild = set("build b check c run r test t bench doc d clippy tree metadata package")
-const goBuild = set("build run test vet list work")
-const dotnetBuild = set("build run test publish pack watch msbuild")
+// Builds, tests and runs are local even when a tool would fetch a missing dependency; installing, downloading and
+// publishing are not. Maven goals and Gradle tasks that reach a repository:
+const buildNetwork =
+  /^(?:-U|--update-snapshots|--refresh-dependencies|deploy|deploy:\S+|publish\w*|wrapper(?::\S+)?|release:\S+|archetype:generate|versions:\S+|dependency:(?:resolve\S*|get|go-offline|purge-local-repository))$/i
 const gemNetwork = set("install update fetch push sources search outdated")
 const bundleNetwork = set("install update add outdated lock cache package")
 const composerNetwork = set(`
@@ -258,28 +255,31 @@ const programs: Record<string, (args: readonly string[], text: string) => boolea
     const [first, second] = operands(args).map((word) => plain(word).toLowerCase())
     if (first === undefined) return false
     if (first === "pip") return !["list", "show", "freeze", "uninstall", "check", "tree"].includes(second ?? "")
+    if (first === "run") return has(args, /^--with(?:-requirements)?(?:=.*)?$/)
     return !["help", "version", "cache"].includes(first)
   },
   poetry: (args) => sub(args, poetryNetwork) || (sub(args, set("show")) && has(args, /^-(?:o|l|-outdated|-latest)$/)),
   conda: (args) => sub(args, set("install create update upgrade search")) || has(args, /^(?:create|update)$/),
-  cargo: (args, text) =>
-    sub(args, cargoNetwork) ||
-    (sub(args, cargoBuild) && !has(args, /^--(?:offline|frozen)$/) && !/CARGO_NET_OFFLINE=(?:true|1)/i.test(text)),
-  go: (args, text) => {
+  cargo: (args) => sub(args, cargoNetwork),
+  go: (args) => {
     const [first, second] = operands(args).map((word) => plain(word).toLowerCase())
     if (first === "get" || first === "install") return true
-    if (first === "mod") return !["edit", "init"].includes(second ?? "")
-    if (!goBuild.has(first ?? "")) return false
-    return !/-mod=vendor|GOPROXY=off|GOFLAGS=\S*-mod=vendor/.test(text)
+    return first === "mod" && !["edit", "init"].includes(second ?? "")
   },
   dotnet: (args) => {
     const [first, second] = operands(args).map((word) => plain(word).toLowerCase())
     if (["restore", "add", "tool", "workload", "nuget"].includes(first ?? "")) return true
     if (first === "new") return ["install", "update", "search", "uninstall"].includes(second ?? "")
-    if (first === "list") return has(args, /^--(?:outdated|vulnerable|deprecated)$/)
-    return dotnetBuild.has(first ?? "") && !has(args, /^--no-restore$/)
+    return first === "list" && has(args, /^--(?:outdated|vulnerable|deprecated)$/)
   },
-  mvn: (args) => !has(args, /^-(?:o|-offline)$/) && !args.every((word) => /^-(?:v|-version|h|-help)$/.test(plain(word))),
+  mvn: (args) => has(args, buildNetwork),
+  // `npx tsc` runs the project's own tool. A `create-*` starter, a pinned version or `--package` is downloaded.
+  npx: (args) =>
+    has(args, /^(?:-p|--package(?:=.*)?)$/) ||
+    plain(operands(args)[0] ?? "")
+      .toLowerCase()
+      .split("/")
+      .some((part, at, parts) => part.startsWith("create-") || (at === parts.length - 1 && /.@[\w^~.*-]+$/.test(part))),
   docker: (args) => {
     const [first, second] = operands(args).map((word) => plain(word).toLowerCase())
     if (["pull", "push", "login", "search"].includes(first ?? "")) return true
@@ -316,7 +316,7 @@ const programs: Record<string, (args: readonly string[], text: string) => boolea
   w32tm: (args) => has(args, /^\/resync$/i),
 }
 for (const [alias, name] of [
-  ["pip3", "pip"], ["mvnw", "mvn"], ["mvnd", "mvn"], ["gradle", "mvn"], ["gradlew", "mvn"], ["podman", "docker"],
+  ["pip3", "pip"], ["pnpx", "npx"], ["bunx", "npx"], ["mvnw", "mvn"], ["mvnd", "mvn"], ["gradle", "mvn"], ["gradlew", "mvn"], ["podman", "docker"],
   ["nerdctl", "docker"], ["bundler", "bundle"], ["mamba", "conda"], ["micromamba", "conda"], ["apt-get", "apt"],
   ["aptitude", "apt"], ["yum", "apt"], ["dnf", "apt"], ["zypper", "apt"], ["apk", "apt"], ["port", "apt"],
   ["pkg", "apt"], ["snap", "apt"], ["flatpak", "apt"], ["emerge", "apt"], ["yay", "pacman"], ["paru", "pacman"],
@@ -353,7 +353,7 @@ const remoteParameter =
 
 /** Whether shell code may make a network request. */
 function shellCode(text: string, piped: boolean, depth: number): boolean {
-  if (share.test(text) || socketPath.test(text) || allowlist(text)) return true
+  if (socketPath.test(text) || allowlist(text)) return true
   return segments(text).some((segment) => network(words(segment), piped, depth + 1))
 }
 
@@ -371,12 +371,12 @@ function network(all: readonly string[], piped: boolean, depth: number): boolean
 
   // A URL as the program opens it: `start https://…`.
   if (remoteURL([head])) return true
-  // A program named by a variable or a substitution is not known: `$c a.test`, `${c} a.test`. `$_ -like …` and
-  // `$x = …` are PowerShell expressions.
+  // A program named by a variable or a substitution is not known: `$c a.test`, `${c} a.test`. `$_ -like …`,
+  // `$x = …` and the `$f in …` of `foreach ($f in …)` are PowerShell expressions.
   if (
     /^\$\{?\w+\}?$/.test(plain(head)) &&
     args.length > 0 &&
-    !/^(?:-[a-z]+|[=+\-*/%]?=|\.\.)$/i.test(plain(args[0]))
+    !/^(?:-[a-z]+|[=+\-*/%]?=|\.\.|in)$/i.test(plain(args[0]))
   )
     return true
   // A quoted argument with spaces may be a command line a program runs: `forfiles /c "cmd /c curl …"`,
@@ -457,8 +457,11 @@ function network(all: readonly string[], piped: boolean, depth: number): boolean
     return false
   }
 
-  // PowerShell expressions and .NET or COM objects: `[Net.WebClient]::new()`, `$wc.DownloadString(...)`.
-  if (/^[[$(]/.test(plain(head)) || named(head, set("new-object add-type"))) return code(text)
+  // PowerShell expressions: `[Net.WebClient]::new()`, `$wc.DownloadString(...)`. What they quote is a string, not
+  // code: `$_.Contains('WebClient')`. A string reaches the network only through a call outside quotes.
+  if (/^[[$(]/.test(plain(head))) return code(text.replace(/'[^']*'|"[^"]*"/g, "''"))
+  // .NET and COM objects, also named in a string: `New-Object -ComObject 'Msxml2.XMLHTTP'`.
+  if (named(head, set("new-object add-type"))) return code(text)
   // A cmdlet pointed at another machine: `-ComputerName`, `-Session`, `-Uri`.
   if (/^[a-z]+-[a-z]+$/i.test(name))
     for (let at = 0; at < args.length; at++) {
@@ -478,16 +481,20 @@ function network(all: readonly string[], piped: boolean, depth: number): boolean
 
 /** Whether the command line, apart from what its commands do, reaches another machine or the allowlist. */
 const addresses = (command: string) =>
-  share.test(command) || socketPath.test(command) || allowlist(command) || substitutedHead.test(command)
+  socketPath.test(command) || allowlist(command) || substitutedHead.test(command)
 
 // A command whose program is the output of another: `$(echo curl) a.test`, `` `echo curl` a.test ``.
 const substitutedHead = /(?:^|[;&|\n])\s*(?:\$\(|`)[^\n]*?[)`]\s*\S/
 
-/** Whether a command the scanner read may make a network request. `parts` are its commands, nested ones included. */
+/**
+ * Whether a command the scanner read may make a network request. `parts` are its commands, nested ones included.
+ * They are judged as the scanner found them: splitting the text again at brackets would take `$f in $files` out of
+ * `foreach ($f in $files)` for a command. Only a command in which the scanner found none is split here.
+ */
 export function possible(command: string, parts: readonly string[]) {
   if (addresses(command)) return true
   const piped = /[|<]/.test(command)
-  return [...parts, ...segments(command)].some((part) => network(words(part), piped, 0))
+  return (parts.length > 0 ? parts : segments(command)).some((part) => network(words(part), piped, 0))
 }
 
 /** Whether a command the scanner could not read may make a network request, judged from its text. */
@@ -503,51 +510,17 @@ export function gitInternal(text: string) {
   return gitPath.test(unquoted) || gitPath.test(unquoted.replaceAll("\\", ""))
 }
 
-/**
- * Windows drive letters the text names: `z:\`, `Z:file`, and the `/z/`, `/mnt/z/` and `/cygdrive/z/` spellings.
- * A letter next to `%` is a format placeholder such as `%h:%s`, not a drive.
- */
-function drives(text: string) {
-  return new Set(
-    [
-      ...text.matchAll(/(?:^|[^a-z0-9%])([a-z]):(?!%)/gi),
-      ...text.matchAll(/(?:^|[\s"'=>])\/(?:mnt\/|cygdrive\/)?([a-z])(?=[\\/\s"']|$)/gi),
-    ].map((match) => match[1].toLowerCase()),
-  )
-}
-
-// A mapped network drive resolves to its share. One that cannot be resolved counts as one.
-const remoteDrive = (letter: string) =>
-  Effect.promise(() =>
-    realpath(`${letter}:\\`).then(
-      (real) => !real.toLowerCase().startsWith(`${letter}:`),
-      () => true,
-    ),
-  )
-
-/** Whether the text names a Windows network share or a mapped network drive. */
-export const networkPath = Effect.fnUntraced(function* (
-  text: string,
-  platform: NodeJS.Platform = process.platform,
-  remote: (letter: string) => Effect.Effect<boolean> = remoteDrive,
-) {
-  if (platform !== "win32") return false
-  if (/^[\\/]{2}/.test(text)) return true
-  for (const letter of drives(text)) if (yield* remote(letter)) return true
-  return false
-})
-
 export const message = "This command may use the network. 此命令可能联网，请确认后再允许。"
 
-/** Why a file request must reach the user: what it changes could run programs, or it is on another machine. */
+/**
+ * Why a file request must reach the user: what it changes could run programs, or is the network allowlist.
+ * Network shares and network drives are not network requests.
+ */
 export const fileRequest = Effect.fnUntraced(function* (action: string, resources: readonly string[]) {
   if (action === "edit" && resources.some(gitInternal))
     return "This changes Git's own files, which can make Git run programs. 此操作会修改 Git 内部文件，可能让 Git 运行其他程序，请确认。"
   if (action === "edit" && resources.some(allowlist))
     return "This changes the list of hosts OpenCodeFork may reach. 此操作会修改 OpenCodeFork 的联网白名单，请确认。"
-  if (action !== "edit" && action !== "external_directory") return undefined
-  for (const resource of resources)
-    if (yield* networkPath(resource)) return "This path is on a network drive or share. 此路径位于网络盘或网络共享，请确认。"
   return undefined
 })
 

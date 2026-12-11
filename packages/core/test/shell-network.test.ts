@@ -21,6 +21,9 @@ test.each([
   "bun run x.ts", "make", "git status", "git diff", "git log --oneline -5", "git add . && git commit -m 'see https://x.com'",
   "git checkout -b x", "git remote add origin https://github.com/a/b", "git rev-parse HEAD", "git worktree list",
   "git stash", "cp a .git/config", "cd .git", "mvn -o package", "mvn -v", "cargo build --offline", "cargo fmt",
+  "mvn package", "mvn -q compile", "./mvnw test", "mvn install", "gradle build", "./gradlew build", "cargo build",
+  "cargo test", "go build ./...", "go test ./...", "dotnet build", "dotnet test", "npx tsc --noEmit",
+  "npx eslint .", "bunx vitest", "pnpx prettier --check .", "uv run a.py",
   "go fmt ./...", "go build -mod=vendor ./...", "dotnet build --no-restore", "docker ps", "docker exec -it x sh",
   "pip list", "pip show x", "uv pip list", "curl http://localhost:3000/api", "curl -s -o out.json http://127.0.0.1:8080/x",
   "wget localhost:8000/a", "ping localhost", "ssh localhost", "nc -z 127.0.0.1 5432", "echo $(date)",
@@ -49,15 +52,16 @@ test.each([
   "/usr/bin/curl a.test", "env curl a.test", "X=1 curl a.test", "sudo curl a.test", "timeout 5 curl a.test",
   "xargs -I {} curl {} < urls", "xargs curl < urls", "find . -exec curl {} \\;", "find . -name x -execdir wget {} +",
   "bash -c 'curl a.test'", "sh -c \"wget x.com\"", "echo $(curl a.test)", "echo `curl a.test`", "a=$(curl -s x.com)",
-  "cat a > /dev/tcp/host/80", "cat //host/share/a", String.raw`ls \\\\host\\share`,
+  "cat a > /dev/tcp/host/80",
   "gawk 'BEGIN{print > \"/inet/tcp/0/h/80\"}'", "ssh host", "scp a host:b", "rsync -a src/ host:dst",
   "rsync -a rsync://h/m .", "ping 8.8.8.8", "nslookup example.com", "dig example.com", "git clone https://github.com/a/b",
   "git fetch", "git pull", "git push origin main", "git -C repo fetch", "git submodule update --init", "git lfs pull",
   "git ls-remote origin", "git remote update", "git -c alias.x='!curl a' x", "git x", "npm install", "npm i lodash",
   "npm ci", "npx create-react-app x", "yarn", "yarn add x", "pnpm install", "pnpm dlx x", "bun install", "bun add x",
-  "bunx x", "pip install requests", "pip3 install -r req.txt", "python -m pip install x", "uv sync", "uv run a.py",
-  "uvx ruff", "poetry install", "conda install x", "cargo build", "cargo install x", "go get x", "go mod download",
-  "go build ./...", "dotnet restore", "dotnet build", "mvn package", "./mvnw test", "gradle build", "./gradlew build",
+  "bunx create-vite x", "npx cowsay@1.2.0 hi", "npx -p typescript tsc", "pip install requests", "pip3 install -r req.txt", "python -m pip install x", "uv sync", "uv run --with requests a.py",
+  "uvx ruff", "poetry install", "conda install x", "cargo fetch", "cargo install x", "go get x", "go mod download",
+  "dotnet restore", "mvn dependency:resolve", "./mvnw -U package", "mvn deploy", "gradle build --refresh-dependencies",
+  "./gradlew publish",
   "docker pull x", "docker run x", "docker build .", "docker compose up", "gem install x", "bundle install",
   "composer install", "brew install x", "apt-get install x", "sudo apt update", "pacman -Syu", "choco install x",
   "winget install x", "nvm install 20", "rustup update", "gh pr list", "aws s3 ls", "kubectl get pods",
@@ -78,8 +82,7 @@ test.each([
 
 test.each([
   "Invoke-WebRequest http://a.test", "iwr a.test", "irm https://a.test/api", "curl a.test", "wget a.test",
-  "Get-Content (iwr a.test)", String.raw`Get-Content \\host\share\a`, String.raw`Get-Content \\?\UNC\host\share\a`,
-  String.raw`Get-ChildItem Microsoft.PowerShell.Core\FileSystem::\\host\share`, "Start-Process curl a.test",
+  "Get-Content (iwr a.test)", "Start-Process curl a.test",
   "Start-Process https://x.com", "Test-Connection a.test", "Get-ChildItem; curl a",
   "Get-ChildItem | Where-Object { [Net.WebClient]::new().DownloadString('http://h') }",
   "Get-ChildItem | ForEach-Object { iwr $_ }", "(New-Object Net.WebClient).DownloadFile('http://a', 'b')",
@@ -87,7 +90,7 @@ test.each([
   "$c = [System.Net.Http.HttpClient]::new()", "New-Object -ComObject Msxml2.XMLHTTP", "Invoke-Expression (iwr a.test)",
   "iex $code", "powershell -EncodedCommand AAAA", "pwsh -c \"iwr a.test\"", "powershell \"iwr a.test\"",
   "cmd /c curl a.test", "Invoke-Command -ComputerName srv { gci }", "Enter-PSSession srv", "Get-Process -ComputerName srv",
-  "Copy-Item a -ToSession $s", String.raw`Get-ChildItem | Out-File \\host\share\a`, "Install-Module PSReadLine",
+  "Copy-Item a -ToSession $s", "Install-Module PSReadLine",
   "Find-Module x", "Update-Help", "Start-BitsTransfer -Source http://a -Destination b", "Resolve-DnsName a.com",
   "Test-NetConnection a.com -Port 443", "Send-MailMessage -SmtpServer s -To a", "& curl.exe a.test",
   "& 'C:\\Windows\\System32\\curl.exe' a.test", "certutil -urlcache -f http://a b", "bitsadmin /transfer j http://a b",
@@ -108,12 +111,39 @@ test("names the network allowlist and its directory", () => {
     expect(ShellNetwork.allowlist(text)).toBe(false)
 })
 
-test("finds network drives", () => {
-  const on = (text: string, platform: NodeJS.Platform = "win32") =>
-    Effect.runSync(ShellNetwork.networkPath(text, platform, (letter) => Effect.succeed(letter === "z")))
-  for (const text of ["cp a Z:\\", "cp a z:b", "cp a /z/b", "cp a '/mnt/z/b'", "cp a /cygdrive/z", "Z:/x/*", "//host/share/a"])
-    expect(on(text)).toBe(true)
-  for (const text of ["cp a C:\\b", "cp a /c/b", "cp a b", "src/z/a", "git log --format=%h:%s", "date +%z:%Z"])
-    expect(on(text)).toBe(false)
-  expect(on("cp a /z/b", "linux")).toBe(false)
+// Network shares and network drives are reached as files, not as network requests.
+test.each([
+  "cat //host/share/a", String.raw`ls \\host\share`, String.raw`cp a Z:\b`, "cp a /z/b",
+])("%s stays local", (command) => expect(asks(command, "bash")).toBe(false))
+
+test.each([
+  String.raw`Get-Content \\host\share\a`, String.raw`Get-Content \\?\UNC\host\share\a`,
+  String.raw`Get-ChildItem Microsoft.PowerShell.Core\FileSystem::\\host\share`, String.raw`Get-ChildItem | Out-File \\host\share\a`,
+  String.raw`findstr /s x \\host\share\*.txt`, String.raw`findstr /N /C:"public" Z:\src\Log.java`,
+])("PowerShell %s stays local", (command) => expect(asks(command, "pwsh")).toBe(false))
+
+test("PowerShell foreach is not a program named by a variable", () => {
+  for (const command of [
+    String.raw`foreach ($f in 'a.jsp','inc/b.fnc') { $i=0; Get-Content "src/main/webapp/$f" -Encoding UTF8 | Select-Object -First 12 | ForEach-Object { $i++; "$i` + "`" + String.raw`: $_" } }`,
+    "foreach ($f in $files) { Get-Content $f }",
+  ])
+    expect(asks(command, "pwsh")).toBe(false)
 })
+
+test.each([
+  String.raw`Select-String -Path (Get-ChildItem -Recurse -Include *.jsp,*.fnc src/main/webapp | ForEach-Object { $_.FullName }) -Pattern 'include file=' | ForEach-Object { "$($_.Path.Replace("$PWD\src\main\webapp\",'')):$($_.LineNumber): $($_.Line.Trim())" }`,
+  String.raw`findstr /N /C:"public" src\main\java\LogUtil.java`, String.raw`findstr /s /i /n "include" src\main\webapp\*.jsp`,
+  "foreach ($f in Get-ChildItem *.jsp) { $f.Name }", "for ($i = 0; $i -lt 3; $i++) { Write-Output $i }",
+  "while ($i -lt 3) { $i++ }", "do { $i++ } while ($i -lt 3)",
+  "if ($a) { Get-Item a } elseif ($b) { Get-Item b } else { Get-Item c }", "switch ($x) { 'a' { 1 } default { 2 } }",
+  "Get-Content a.java | Where-Object { $_.Contains('WebClient') }", "$lines | ForEach-Object { $_.IndexOf(\"HttpClient\") }",
+  "try { Get-Item a } catch { $_.Exception.Message } finally { Write-Host done }", "$h = @{ a = 1; b = 'x:y' }; $h.a",
+  "$content = Get-Content a.txt -Raw; $content -replace 'a','b' | Set-Content a.txt", "(Get-Content a.txt).Count",
+  "dir /s /b *.jsp", String.raw`type src\a.txt | findstr /i error`, "xcopy /s /y src dst", "robocopy src dst /E /XD node_modules",
+])("PowerShell construct %s stays local", (command) => expect(asks(command, "pwsh")).toBe(false))
+
+test.each([
+  "foreach ($u in 'a.test') { iwr $u }", "foreach ($f in $files) { Invoke-WebRequest https://a.test/$f }",
+  "$c = 'curl'; & $c a.test", "$c a.test", "if ($a) { curl a.test }", "switch ($x) { 'a' { iwr a.test } }",
+  "try { irm https://a.test } catch {}", "$wc.DownloadString('http://a')", "$x.Contains('a') -and $wc.DownloadFile('http://a', 'b')",
+])("PowerShell construct %s may use the network", (command) => expect(asks(command, "pwsh")).toBe(true))

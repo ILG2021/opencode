@@ -893,7 +893,7 @@ describe("ShellTool ordinary shell syntax", () => {
     "Write-Output `\n  hello",
     "Write-Output @'\nhello\n'@",
   ]) {
-    test(`PowerShell: opaque syntax asks despite approvals: ${command}`, () =>
+    test(`PowerShell: blocks and expansions are not network requests: ${command}`, () =>
       withScanner(
         (registry, directory) =>
           Effect.gen(function* () {
@@ -904,12 +904,9 @@ describe("ShellTool ordinary shell syntax", () => {
               action: "shell",
               resources: ["Write-Output *", "Show-Value *"],
             })
-            const result = yield* runPermissionCommand(registry, command, path.join(directory.active, "marker"), [
-              "once",
-            ])
-            // Expansions and blocks hide what runs, so saved approvals never settle them.
-            expect(result.requests).toMatchObject([{ action: "shell", metadata: { network: true } }])
-            expect(result.requests[0]?.save).toBeUndefined()
+            // Only network requests are asked about whatever saved approvals say; these commands run Write-Output.
+            const result = yield* runPermissionCommand(registry, command, path.join(directory.active, "marker"), [])
+            expect(result.requests).toEqual([])
             expect(result.exit).toMatchObject({
               _tag: "Success",
               value: { status: "completed", metadata: { exit: 0 } },
