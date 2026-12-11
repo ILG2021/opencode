@@ -291,7 +291,11 @@ async function compileExecutable(item: (typeof allTargets)[number]) {
     await rm(archive)
     throw new Error(`Checksum mismatch for ${name}.zip in Bun release ${release}`)
   }
-  await $`unzip -oq ${archive} -d ${cache}`
+  // Windows runners have no `unzip`. Windows' own bsdtar reads zip archives; Git's GNU tar, which may come first on
+  // PATH, does not.
+  if (process.platform === "win32")
+    await $`${path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")} -xf ${archive} -C ${cache}`
+  else await $`unzip -oq ${archive} -d ${cache}`
   await rm(archive)
   return executable
 }
